@@ -26,6 +26,12 @@ from contextvars import ContextVar
 from gateway.engine_auth import check_tool_access, identity_from_authorization
 from gateway.engine_events import broadcast_tool_event
 from gateway.log import get_logger
+from gateway import activation_store
+from memento.cxn.definitions import CONSTRUCTION_REGISTRY
+from memento.cxn.card import unlock_index
+
+_UNLOCK_INDEX = unlock_index(CONSTRUCTION_REGISTRY)          # construct_id -> {tools}
+_CXN_GATED_TOOLS = {t for tools in _UNLOCK_INDEX.values() for t in tools}  # {mm_move,mm_attack,mm_take,mm_bolt}
 
 
 # ── Identity context ────────────────────────────────────────────────────────
@@ -70,6 +76,13 @@ async def _check_tool_access(tool_name: str) -> str:
             f"capability_missing: {exc.detail or exc.status_code} "
             f"(tool={tool_name}, entity_id={entity_id})"
         ) from exc
+    if tool_name in _CXN_GATED_TOOLS:
+        live = activation_store.active(entity_id)
+        unlocked = {t for cid in live for t in _UNLOCK_INDEX.get(cid, set())}
+        if tool_name not in unlocked:
+            raise RuntimeError(
+                f"activation_required: {tool_name} not unlocked for entity_id={entity_id}"
+            )
     return entity_id
 
 

@@ -80,6 +80,7 @@ def register_cxn_tools(
     move_cxn: CxnDef = CONSTRUCTION_REGISTRY["MOVE"]
     attack_cxn: CxnDef = CONSTRUCTION_REGISTRY["ATTACK"]
     take_cxn: CxnDef = CONSTRUCTION_REGISTRY["TAKE"]
+    bolt_cxn: CxnDef = CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"]
 
     async def _run(
         cxn: CxnDef,
@@ -156,6 +157,13 @@ def register_cxn_tools(
             bound_roles,
             summary=f"took {patient[:8]}...",
         )
+
+    @mcp.tool(name=bolt_cxn["mcp_tool_name"])
+    async def mm_bolt(patient: str) -> dict:
+        """Hurl a bolt of lightning at a target (patient UUID); consumes a spark reagent."""
+        agent_id = await _check_tool_access(bolt_cxn["mcp_tool_name"])
+        return await _run(bolt_cxn, agent_id, {"agent": agent_id, "patient": patient},
+                          summary=f"bolted {patient[:8]}...")
 
 
 def register_mm_act(
