@@ -159,7 +159,7 @@ def _executor(repo: InMemoryStateRepository, chain: RecordingChainMirror):
 
 async def test_bolt_deals_three_and_consumes_reagent():
     repo = _world_with_reagent()        # KAEL has REAGENT in attrs.inventory; GOBLIN hp=9
-    ex, mem = _executor(repo, RecordingChainMirror())
+    ex, _ = _executor(repo, RecordingChainMirror())
     await ex.execute(CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"],
                      caller_id=KAEL, bindings={"patient": GOBLIN})
     goblin = await repo.get_entity(GOBLIN)

@@ -4,7 +4,7 @@ This module is the gateway-side seam of the construction control system
 (spec §7.1). It iterates ``CONSTRUCTION_REGISTRY`` and registers each
 ``CxnDef`` as an MCP tool on the existing ``FastMCP("memento-engine")``
 instance, under the cxn's ``mcp_tool_name`` (``mm_move`` / ``mm_attack`` /
-``mm_take``).
+``mm_take`` / ``mm_bolt``).
 
 Day-1 contract (UUID args only, no comprehension, no NLP):
 
@@ -22,7 +22,7 @@ Day-1 contract (UUID args only, no comprehension, no NLP):
 Each handler:
   1. ``await _check_tool_access(tool_name)`` → returns the acting agent UUID
      (the JWT identity) and runs the capability gate (§7.5 kit edit makes the
-     three tool names pass for NPC / Player).
+     four tool names pass for NPC / Player).
   2. Builds a ``MatchedCxn`` directly (cxn + ``bound_roles`` from agent +
      UUID args + resolved location).
   3. Runs ``EffectExecutor.execute(cxn, caller_id=agent, bindings=...)``.

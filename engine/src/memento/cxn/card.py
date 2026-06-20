@@ -67,7 +67,11 @@ def normalize_card(cxn: CxnDef) -> CxnDef:
 
 
 def unlock_index(registry: dict[str, CxnDef]) -> dict[str, set[str]]:
-    """construct_id -> set of tool names it unlocks (empty for modifier cards)."""
+    """construct_id -> set of tool names it unlocks.
+
+    Skips cards without construct_id. Modifier cards (with empty mcp_tool_name
+    and unlocks) appear in the index with an empty set.
+    """
     out: dict[str, set[str]] = {}
     for card in registry.values():
         cid = card.get("construct_id")

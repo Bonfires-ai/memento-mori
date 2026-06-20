@@ -1,6 +1,7 @@
 """Constructicon: registry + match logic.
 
-match() is O(n) over registered constructions (three in the skeleton):
+match() is O(n) over registered constructions (MOVE / ATTACK / TAKE / LIGHTNING_BOLT
+actions plus STRONG / BLOODIED modifiers):
 selects the cxn whose predicate == frame['predicate'] and populates
 bound_roles from frame['roles'].
 

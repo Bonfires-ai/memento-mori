@@ -7,7 +7,7 @@ Two halves:
    ``mm_move`` / ``mm_take`` (but NOT ``mm_attack`` or ``mm_bolt``) in the Player kit.
 
 2. Gateway wiring (``gateway/src/gateway/cxn_tools.py`` + ``mcp_server.py``):
-   ``register_cxn_tools`` imports cleanly, is callable, registers the three
+   ``register_cxn_tools`` imports cleanly, is callable, registers the four
    cxn tools on a bare ``FastMCP`` instance with the Day-1 default ports, and
    ``mcp_server.build_mcp_app`` still imports.
 
