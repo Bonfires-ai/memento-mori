@@ -172,13 +172,20 @@ class EffectExecutor:
     # ------------------------------------------------------------------
 
     async def execute(
-        self, cxn: CxnDef, caller_id: str, bindings: dict[str, str]
+        self,
+        cxn: CxnDef,
+        caller_id: str,
+        bindings: dict[str, str],
+        *,
+        active_construct_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run the 3 phases for ``cxn`` with ``caller_id`` as the agent.
 
         ``bindings`` is the role→UUID map the MCP handler built from tool args
         (e.g. {"patient": ..., "instrument": ...}); ``agent`` and ``location``
         are derived here (agent = caller JWT sub; location = agent's room).
+        ``active_construct_ids`` is the per-turn set of construct IDs whose
+        identity-trait modifiers are active for this caller.
         Returns ``StateUpdate.model_dump(exclude_none=True)``.
         """
         roles: dict[str, str] = dict(bindings)
@@ -188,7 +195,7 @@ class EffectExecutor:
         docs = await self._phase1_resolve_and_validate(cxn, roles)
 
         # --- Phase 1.5: build context + compute transients (pure) ---
-        ctx = self._phase1_5_transients(cxn, roles, docs)
+        ctx = self._phase1_5_transients(cxn, roles, docs, active_construct_ids=active_construct_ids)
 
         # --- Phase 2: transactional primitives (all-or-nothing) ---
         deltas = await self._phase2_transactional(cxn, roles, ctx)
@@ -295,7 +302,12 @@ class EffectExecutor:
         cxn: CxnDef,
         roles: dict[str, str],
         docs: dict[str, dict[str, Any]],
+        *,
+        active_construct_ids: list[str] | None = None,
     ) -> ExecutionContext:
+        from memento.cxn.card import resolve_modifiers
+        from memento.cxn.definitions import CONSTRUCTION_REGISTRY
+
         entities: dict[str, dict] = {
             uuid: docs[uuid] for uuid in roles.values() if uuid in docs
         }
@@ -311,6 +323,11 @@ class EffectExecutor:
             current_hp = int(patient.get("attrs", {}).get("hp", 0) or 0)
 
             dmg = arithmetic.damage(weapon_dmg, strength, armor)
+            # Fold identity-trait + state-status modifiers into dmg.
+            deltas = resolve_modifiers(
+                cxn["predicate"], docs[roles["agent"]], active_construct_ids or [], CONSTRUCTION_REGISTRY
+            )
+            dmg = max(0, dmg + int(deltas.get("damage", 0)))
             computed_hp = arithmetic.clamp_hp(current_hp, dmg)
             transients["damage"] = dmg
             transients["computed_hp"] = computed_hp
@@ -338,9 +355,12 @@ class EffectExecutor:
         roles: dict[str, str],
         ctx: ExecutionContext,
     ) -> list[StateDelta]:
-        deltas: list[StateDelta] = []
+        # Phase 0: pay costs first; seed applied/deltas so _compensate covers them
+        # if a later effect primitive fails.
+        cost_records = await self._phase0_cost(cxn, roles, ctx["entities"])
+        deltas: list[StateDelta] = [d for d, _ in cost_records]
         # Records enough to run the §3.3 compensation table in reverse.
-        applied: list[dict[str, Any]] = []
+        applied: list[dict[str, Any]] = [comp for _, comp in cost_records]
 
         for prim in cxn["effect_template"]:
             if prim["substrate"] != "transactional":
@@ -443,6 +463,17 @@ class EffectExecutor:
             comp = {"op": "link", "from_uuid": from_uuid, "to_uuid": to_uuid, "rel": rel}
             return delta, comp
 
+        if op == "deal_damage":
+            target = roles[prim["args"]["target"].lstrip("$")]
+            amt = prim["args"]["amount"]
+            amount = ctx["transients"][amt.lstrip("$")] if isinstance(amt, str) else int(amt)
+            cur = int(ctx["entities"][target]["attrs"].get("hp", 0))
+            new_hp = arithmetic.clamp_hp(cur, amount)
+            await self._repo.set_attr(target, "hp", new_hp)
+            delta = StateDelta(op="deal_damage", target_uuid=target, field="hp", before=cur, after=new_hp)
+            comp = {"op": "set_attr", "uuid": target, "field": "hp", "value": cur}
+            return delta, comp
+
         raise ConstructionError(f"transactional_failed: unknown op {op!r}")
 
     async def _compensate(self, applied: list[dict[str, Any]]) -> None:
@@ -468,6 +499,71 @@ class EffectExecutor:
                     await self._repo.unlink(comp["from_uuid"], comp["to_uuid"], comp["rel"])
             except Exception:  # pragma: no cover - best-effort rollback
                 logger.exception("compensation step failed for %r", comp)
+
+    async def _phase0_cost(
+        self,
+        cxn: CxnDef,
+        roles: dict[str, str],
+        docs: dict[str, dict[str, Any]],
+    ) -> list[tuple[StateDelta, dict[str, Any]]]:
+        """Pay all cost ops; return [(delta, comp)] for rollback seeding.
+
+        Raises ConstructionError('cost_unpayable:..') with NOTHING applied.
+        Two-pass implementation guarantees the invariant even for multi-cost
+        cards: Pass 1 validates ALL entries with no writes; Pass 2 applies
+        all (now known-payable) costs and builds the (delta, comp) records.
+        """
+        agent = roles["agent"]
+        agent_doc = docs.get(agent) or await self._repo.get_entity(agent)
+        costs = cxn.get("cost", []) or []
+
+        # Pass 1: validate affordability of ALL cost entries — no writes.
+        for c in costs:
+            if c["kind"] == "consume_item":
+                kind = c["args"]["item_kind"]
+                inv = (agent_doc or {}).get("attrs", {}).get("inventory", [])
+                found = False
+                for i in inv:
+                    item_doc = await self._repo.get_entity(i)
+                    if (item_doc or {}).get("attrs", {}).get("item_kind") == kind:
+                        found = True
+                        break
+                if not found:
+                    raise ConstructionError(f"cost_unpayable:no_item:{kind}")
+            elif c["kind"] == "pay_hp":
+                cur = int((agent_doc or {}).get("attrs", {}).get("hp", 0))
+                if cur - int(c["args"]["amount"]) <= 0:
+                    raise ConstructionError("cost_unpayable:insufficient_hp")
+
+        # Pass 2: apply all costs (known-payable) and build (delta, comp) records.
+        applied: list[tuple[StateDelta, dict[str, Any]]] = []
+        for c in costs:
+            if c["kind"] == "consume_item":
+                kind = c["args"]["item_kind"]
+                inv = (agent_doc or {}).get("attrs", {}).get("inventory", [])
+                # Resolve which item to consume (first match by item_kind).
+                item: str | None = None
+                for i in inv:
+                    item_doc = await self._repo.get_entity(i)
+                    if (item_doc or {}).get("attrs", {}).get("item_kind") == kind:
+                        item = i
+                        break
+                # item is guaranteed non-None by Pass 1; assert guards the invariant.
+                assert item is not None
+                await self._repo.transfer_item(item, from_uuid=agent, to_uuid=None, to_location_uuid=None)
+                applied.append((
+                    StateDelta(op="consume_item", target_uuid=item, field="owner", before=agent, after=None),
+                    {"op": "transfer_item", "item_uuid": item, "from_uuid": None, "to_uuid": agent, "to_location_uuid": None},
+                ))
+            elif c["kind"] == "pay_hp":
+                amt = int(c["args"]["amount"])
+                cur = int((agent_doc or {}).get("attrs", {}).get("hp", 0))
+                await self._repo.set_attr(agent, "hp", cur - amt)
+                applied.append((
+                    StateDelta(op="set_attr", target_uuid=agent, field="hp", before=cur, after=cur - amt),
+                    {"op": "set_attr", "uuid": agent, "field": "hp", "value": cur},
+                ))
+        return applied
 
     # ------------------------------------------------------------------
     # Phase 3 — memory ingest + optional chain mirror (non-fatal)

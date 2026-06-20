@@ -3,11 +3,11 @@
 Two halves:
 
 1. Capability-kit edit (``engine/src/memento/tools/tool_labels.py``):
-   the three construction tool names must be present in the NPC kit, and
-   ``mm_move`` / ``mm_take`` (but NOT ``mm_attack``) in the Player kit.
+   the four construction tool names must be present in the NPC kit, and
+   ``mm_move`` / ``mm_take`` (but NOT ``mm_attack`` or ``mm_bolt``) in the Player kit.
 
 2. Gateway wiring (``gateway/src/gateway/cxn_tools.py`` + ``mcp_server.py``):
-   ``register_cxn_tools`` imports cleanly, is callable, registers the three
+   ``register_cxn_tools`` imports cleanly, is callable, registers the four
    cxn tools on a bare ``FastMCP`` instance with the Day-1 default ports, and
    ``mcp_server.build_mcp_app`` still imports.
 
@@ -30,10 +30,11 @@ from memento.tools.tool_labels import KITS
 # ---------------------------------------------------------------------------
 
 
-def test_npc_kit_has_all_three_cxn_tools() -> None:
+def test_npc_kit_has_all_four_cxn_tools() -> None:
     npc = KITS["NPC"]
     assert "mm_move" in npc
     assert "mm_attack" in npc
+    assert "mm_bolt" in npc
     assert "mm_take" in npc
 
 
@@ -105,7 +106,7 @@ def test_build_mcp_app_still_imports() -> None:
     assert callable(build_mcp_app)
 
 
-def test_register_cxn_tools_registers_three_tools() -> None:
+def test_register_cxn_tools_registers_four_tools() -> None:
     from gateway.cxn_tools import register_cxn_tools
     from memento.memory.capturing_client import CapturingMemoryClient
     from memento.state.chain_mirror import NoopChainMirror
@@ -121,4 +122,4 @@ def test_register_cxn_tools_registers_three_tools() -> None:
     )
 
     registered = set(mcp._tool_manager._tools.keys())
-    assert registered == {"mm_move", "mm_attack", "mm_take"}
+    assert registered == {"mm_move", "mm_attack", "mm_take", "mm_bolt"}

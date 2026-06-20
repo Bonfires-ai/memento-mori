@@ -4,7 +4,7 @@ This module is the gateway-side seam of the construction control system
 (spec §7.1). It iterates ``CONSTRUCTION_REGISTRY`` and registers each
 ``CxnDef`` as an MCP tool on the existing ``FastMCP("memento-engine")``
 instance, under the cxn's ``mcp_tool_name`` (``mm_move`` / ``mm_attack`` /
-``mm_take``).
+``mm_take`` / ``mm_bolt``).
 
 Day-1 contract (UUID args only, no comprehension, no NLP):
 
@@ -22,7 +22,7 @@ Day-1 contract (UUID args only, no comprehension, no NLP):
 Each handler:
   1. ``await _check_tool_access(tool_name)`` → returns the acting agent UUID
      (the JWT identity) and runs the capability gate (§7.5 kit edit makes the
-     three tool names pass for NPC / Player).
+     four tool names pass for NPC / Player).
   2. Builds a ``MatchedCxn`` directly (cxn + ``bound_roles`` from agent +
      UUID args + resolved location).
   3. Runs ``EffectExecutor.execute(cxn, caller_id=agent, bindings=...)``.
@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from memento.cxn.definitions import CONSTRUCTION_REGISTRY
 from memento.cxn.executor import EffectExecutor
 from memento.cxn.types import ConstructionError, CxnDef, MatchedCxn
+from gateway import activation_store
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mcp.server.fastmcp import FastMCP
@@ -80,6 +81,7 @@ def register_cxn_tools(
     move_cxn: CxnDef = CONSTRUCTION_REGISTRY["MOVE"]
     attack_cxn: CxnDef = CONSTRUCTION_REGISTRY["ATTACK"]
     take_cxn: CxnDef = CONSTRUCTION_REGISTRY["TAKE"]
+    bolt_cxn: CxnDef = CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"]
 
     async def _run(
         cxn: CxnDef,
@@ -93,12 +95,14 @@ def register_cxn_tools(
         args + location). The executor re-derives agent/location itself, so
         the MatchedCxn is the authoritative record of what was bound.
         """
+        active = list(activation_store.active(agent_id))
         matched = MatchedCxn(cxn=cxn, bound_roles=bound_roles)
         try:
             update = await executor.execute(
                 matched["cxn"],
                 caller_id=agent_id,
                 bindings=matched["bound_roles"],
+                active_construct_ids=active,
             )
         except ConstructionError as exc:
             # No state change escapes a ConstructionError (Phase 1/2 are
@@ -157,6 +161,13 @@ def register_cxn_tools(
             summary=f"took {patient[:8]}...",
         )
 
+    @mcp.tool(name=bolt_cxn["mcp_tool_name"])
+    async def mm_bolt(patient: str) -> dict:
+        """Hurl a bolt of lightning at a target (patient UUID); consumes a spark reagent."""
+        agent_id = await _check_tool_access(bolt_cxn["mcp_tool_name"])
+        return await _run(bolt_cxn, agent_id, {"agent": agent_id, "patient": patient},
+                          summary=f"bolted {patient[:8]}...")
+
 
 def register_mm_act(
     mcp: "FastMCP",
@@ -207,7 +218,8 @@ def register_mm_act(
         """
         actor_id = await _check_tool_access("mm_act")
         try:
-            outcome = await router.handle(text, actor_id)
+            outcome = await router.handle(text, actor_id,
+                                          active_construct_ids=list(activation_store.active(actor_id)))
         except ConstructionError as exc:
             # Guard or transactional failure — store is untouched (all-or-nothing).
             return {"status": "rejected", "cause": str(exc)}

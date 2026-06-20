@@ -49,6 +49,7 @@ KITS: dict[str, set[str]] = {
         # Construction control system tools (cxn skeleton, §7.5)
         "mm_move",
         "mm_attack",
+        "mm_bolt",
         "mm_take",
     },
     # Non-sentient NPC — animal, elemental, construct: fight and move, no trade/quests

@@ -26,11 +26,39 @@ from contextvars import ContextVar
 from gateway.engine_auth import check_tool_access, identity_from_authorization
 from gateway.engine_events import broadcast_tool_event
 from gateway.log import get_logger
+from gateway import activation_store
+from memento.cxn.definitions import CONSTRUCTION_REGISTRY
+from memento.cxn.card import unlock_index
+
+_UNLOCK_INDEX = unlock_index(CONSTRUCTION_REGISTRY)          # construct_id -> {tools}
+_CXN_GATED_TOOLS = {t for tools in _UNLOCK_INDEX.values() for t in tools}  # {mm_move,mm_attack,mm_take,mm_bolt}
 
 
 # ── Identity context ────────────────────────────────────────────────────────
 
 _current_identity: ContextVar[str | None] = ContextVar("entity_id", default=None)
+
+
+# ── Shared tool-callable registry ───────────────────────────────────────────
+#
+# Maps tool name -> the underlying async handler callable that the MCP
+# transport invokes. Populated by ``build_mcp_app`` after all ``_register_*``
+# helpers run, by iterating the FastMCP tool manager. The REST facade
+# (``gateway.routes.tools``) dispatches through this registry so HTTP and MCP
+# call the SAME callable — no handler logic is duplicated across transports.
+# The ``_check_tool_access`` gate lives inside each handler body, so it runs on
+# either transport once ``_current_identity`` is set.
+
+_TOOL_CALLABLES: dict[str, "object"] = {}
+
+
+def get_tool_callable(name: str):
+    """Return the registered async handler callable for ``name``, or ``None``.
+
+    ``None`` for an unknown tool name lets the REST facade map the miss to a
+    404 without reaching into FastMCP internals at the route layer.
+    """
+    return _TOOL_CALLABLES.get(name)
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
@@ -70,6 +98,13 @@ async def _check_tool_access(tool_name: str) -> str:
             f"capability_missing: {exc.detail or exc.status_code} "
             f"(tool={tool_name}, entity_id={entity_id})"
         ) from exc
+    if tool_name in _CXN_GATED_TOOLS:
+        live = activation_store.active(entity_id)
+        unlocked = {t for cid in live for t in _UNLOCK_INDEX.get(cid, set())}
+        if tool_name not in unlocked:
+            raise RuntimeError(
+                f"activation_required: {tool_name} not unlocked for entity_id={entity_id}"
+            )
     return entity_id
 
 
@@ -1144,7 +1179,25 @@ def build_mcp_app(
         comprehension,
     )
 
-    logger.info("mcp_server: built FastMCP('memento-engine') with %d tools", len(mcp._tool_manager._tools))
+    # Populate the shared tool-callable registry so the REST facade
+    # (gateway.routes.tools) can dispatch to the SAME handler callables the
+    # MCP transport uses. ``list_tools()`` is the public tool-manager API;
+    # each returned ``Tool`` exposes ``.name`` and ``.fn`` (the registered
+    # async handler).
+    _TOOL_CALLABLES.clear()
+    for _tool in mcp._tool_manager.list_tools():
+        _TOOL_CALLABLES[_tool.name] = _tool.fn
+
+    if not _TOOL_CALLABLES:
+        logger.warning(
+            "_TOOL_CALLABLES is empty after build_mcp_app — REST tool facade will 404"
+            " for all tools (FastMCP tool-manager introspection may have broken)"
+        )
+
+    logger.info(
+        "mcp_server: built FastMCP('memento-engine') with %d tools",
+        len(_TOOL_CALLABLES),
+    )
 
     raw_app = mcp.streamable_http_app()
     wrapped = _BearerAuthMiddleware(raw_app)

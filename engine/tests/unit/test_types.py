@@ -6,6 +6,8 @@ def test_types_importable_and_shaped():
     assert set(t.CxnDef.__annotations__) == {
         "name", "predicate", "mcp_tool_name", "description", "semantic_roles",
         "restrictions", "guards", "chain_mirror", "effect_template", "episode_template",
+        # card-layer fields (NotRequired)
+        "construct_id", "card_type", "trigger", "state_condition", "cost", "unlocks", "modifiers",
     }
     assert set(t.MatchedCxn.__annotations__) == {"cxn", "bound_roles"}
     assert set(t.StateDelta.__annotations__) == {"op", "target_uuid", "field", "before", "after"}
