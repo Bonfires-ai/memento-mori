@@ -338,9 +338,12 @@ class EffectExecutor:
         roles: dict[str, str],
         ctx: ExecutionContext,
     ) -> list[StateDelta]:
-        deltas: list[StateDelta] = []
+        # Phase 0: pay costs first; seed applied/deltas so _compensate covers them
+        # if a later effect primitive fails.
+        cost_records = await self._phase0_cost(cxn, roles, ctx["entities"])
+        deltas: list[StateDelta] = [d for d, _ in cost_records]
         # Records enough to run the §3.3 compensation table in reverse.
-        applied: list[dict[str, Any]] = []
+        applied: list[dict[str, Any]] = [comp for _, comp in cost_records]
 
         for prim in cxn["effect_template"]:
             if prim["substrate"] != "transactional":
@@ -443,6 +446,17 @@ class EffectExecutor:
             comp = {"op": "link", "from_uuid": from_uuid, "to_uuid": to_uuid, "rel": rel}
             return delta, comp
 
+        if op == "deal_damage":
+            target = roles[prim["args"]["target"].lstrip("$")]
+            amt = prim["args"]["amount"]
+            amount = ctx["transients"][amt.lstrip("$")] if isinstance(amt, str) else int(amt)
+            cur = int(ctx["entities"][target]["attrs"].get("hp", 0))
+            new_hp = arithmetic.clamp_hp(cur, amount)
+            await self._repo.set_attr(target, "hp", new_hp)
+            delta = StateDelta(op="deal_damage", target_uuid=target, field="hp", before=cur, after=new_hp)
+            comp = {"op": "set_attr", "uuid": target, "field": "hp", "value": cur}
+            return delta, comp
+
         raise ConstructionError(f"transactional_failed: unknown op {op!r}")
 
     async def _compensate(self, applied: list[dict[str, Any]]) -> None:
@@ -468,6 +482,50 @@ class EffectExecutor:
                     await self._repo.unlink(comp["from_uuid"], comp["to_uuid"], comp["rel"])
             except Exception:  # pragma: no cover - best-effort rollback
                 logger.exception("compensation step failed for %r", comp)
+
+    async def _phase0_cost(
+        self,
+        cxn: CxnDef,
+        roles: dict[str, str],
+        docs: dict[str, dict[str, Any]],
+    ) -> list[tuple[StateDelta, dict[str, Any]]]:
+        """Pay all cost ops; return [(delta, comp)] for rollback seeding.
+
+        Raises ConstructionError('cost_unpayable:..') with NOTHING applied
+        (fail-fast: check affordability before any write).
+        """
+        applied: list[tuple[StateDelta, dict[str, Any]]] = []
+        agent = roles["agent"]
+        agent_doc = docs.get(agent) or await self._repo.get_entity(agent)
+        for c in cxn.get("cost", []) or []:
+            if c["kind"] == "consume_item":
+                kind = c["args"]["item_kind"]
+                inv = (agent_doc or {}).get("attrs", {}).get("inventory", [])
+                # Resolve which item to consume (first match by item_kind).
+                item: str | None = None
+                for i in inv:
+                    item_doc = await self._repo.get_entity(i)
+                    if (item_doc or {}).get("attrs", {}).get("item_kind") == kind:
+                        item = i
+                        break
+                if item is None:
+                    raise ConstructionError(f"cost_unpayable:no_item:{kind}")
+                await self._repo.transfer_item(item, from_uuid=agent, to_uuid=None, to_location_uuid=None)
+                applied.append((
+                    StateDelta(op="consume_item", target_uuid=item, field="owner", before=agent, after=None),
+                    {"op": "transfer_item", "item_uuid": item, "from_uuid": None, "to_uuid": agent, "to_location_uuid": None},
+                ))
+            elif c["kind"] == "pay_hp":
+                amt = int(c["args"]["amount"])
+                cur = int((agent_doc or {}).get("attrs", {}).get("hp", 0))
+                if cur - amt <= 0:
+                    raise ConstructionError("cost_unpayable:insufficient_hp")
+                await self._repo.set_attr(agent, "hp", cur - amt)
+                applied.append((
+                    StateDelta(op="set_attr", target_uuid=agent, field="hp", before=cur, after=cur - amt),
+                    {"op": "set_attr", "uuid": agent, "field": "hp", "value": cur},
+                ))
+        return applied
 
     # ------------------------------------------------------------------
     # Phase 3 — memory ingest + optional chain mirror (non-fatal)
