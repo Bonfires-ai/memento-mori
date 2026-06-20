@@ -160,8 +160,8 @@ def _executor(repo: InMemoryStateRepository, chain: RecordingChainMirror):
 async def test_bolt_deals_three_and_consumes_reagent():
     repo = _world_with_reagent()        # KAEL has REAGENT in attrs.inventory; GOBLIN hp=9
     ex, mem = _executor(repo, RecordingChainMirror())
-    update = await ex.execute(CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"],
-                              caller_id=KAEL, bindings={"patient": GOBLIN})
+    await ex.execute(CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"],
+                     caller_id=KAEL, bindings={"patient": GOBLIN})
     goblin = await repo.get_entity(GOBLIN)
     assert goblin["attrs"]["hp"] == 6                       # 9 - 3
     kael = await repo.get_entity(KAEL)
@@ -171,8 +171,6 @@ async def test_bolt_deals_three_and_consumes_reagent():
 async def test_bolt_without_reagent_is_cost_unpayable_no_state_change():
     repo = _world()                                          # KAEL has NO reagent
     ex, _ = _executor(repo, RecordingChainMirror())
-    import pytest
-    from memento.cxn.types import ConstructionError
     with pytest.raises(ConstructionError) as ei:
         await ex.execute(CONSTRUCTION_REGISTRY["LIGHTNING_BOLT"], caller_id=KAEL, bindings={"patient": GOBLIN})
     assert str(ei.value).startswith("cost_unpayable:")

@@ -491,13 +491,36 @@ class EffectExecutor:
     ) -> list[tuple[StateDelta, dict[str, Any]]]:
         """Pay all cost ops; return [(delta, comp)] for rollback seeding.
 
-        Raises ConstructionError('cost_unpayable:..') with NOTHING applied
-        (fail-fast: check affordability before any write).
+        Raises ConstructionError('cost_unpayable:..') with NOTHING applied.
+        Two-pass implementation guarantees the invariant even for multi-cost
+        cards: Pass 1 validates ALL entries with no writes; Pass 2 applies
+        all (now known-payable) costs and builds the (delta, comp) records.
         """
-        applied: list[tuple[StateDelta, dict[str, Any]]] = []
         agent = roles["agent"]
         agent_doc = docs.get(agent) or await self._repo.get_entity(agent)
-        for c in cxn.get("cost", []) or []:
+        costs = cxn.get("cost", []) or []
+
+        # Pass 1: validate affordability of ALL cost entries — no writes.
+        for c in costs:
+            if c["kind"] == "consume_item":
+                kind = c["args"]["item_kind"]
+                inv = (agent_doc or {}).get("attrs", {}).get("inventory", [])
+                found = False
+                for i in inv:
+                    item_doc = await self._repo.get_entity(i)
+                    if (item_doc or {}).get("attrs", {}).get("item_kind") == kind:
+                        found = True
+                        break
+                if not found:
+                    raise ConstructionError(f"cost_unpayable:no_item:{kind}")
+            elif c["kind"] == "pay_hp":
+                cur = int((agent_doc or {}).get("attrs", {}).get("hp", 0))
+                if cur - int(c["args"]["amount"]) <= 0:
+                    raise ConstructionError("cost_unpayable:insufficient_hp")
+
+        # Pass 2: apply all costs (known-payable) and build (delta, comp) records.
+        applied: list[tuple[StateDelta, dict[str, Any]]] = []
+        for c in costs:
             if c["kind"] == "consume_item":
                 kind = c["args"]["item_kind"]
                 inv = (agent_doc or {}).get("attrs", {}).get("inventory", [])
@@ -508,8 +531,8 @@ class EffectExecutor:
                     if (item_doc or {}).get("attrs", {}).get("item_kind") == kind:
                         item = i
                         break
-                if item is None:
-                    raise ConstructionError(f"cost_unpayable:no_item:{kind}")
+                # item is guaranteed non-None by Pass 1; assert guards the invariant.
+                assert item is not None
                 await self._repo.transfer_item(item, from_uuid=agent, to_uuid=None, to_location_uuid=None)
                 applied.append((
                     StateDelta(op="consume_item", target_uuid=item, field="owner", before=agent, after=None),
@@ -518,8 +541,6 @@ class EffectExecutor:
             elif c["kind"] == "pay_hp":
                 amt = int(c["args"]["amount"])
                 cur = int((agent_doc or {}).get("attrs", {}).get("hp", 0))
-                if cur - amt <= 0:
-                    raise ConstructionError("cost_unpayable:insufficient_hp")
                 await self._repo.set_attr(agent, "hp", cur - amt)
                 applied.append((
                     StateDelta(op="set_attr", target_uuid=agent, field="hp", before=cur, after=cur - amt),
