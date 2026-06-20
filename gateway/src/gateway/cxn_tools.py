@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from memento.cxn.definitions import CONSTRUCTION_REGISTRY
 from memento.cxn.executor import EffectExecutor
 from memento.cxn.types import ConstructionError, CxnDef, MatchedCxn
+from gateway import activation_store
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mcp.server.fastmcp import FastMCP
@@ -94,12 +95,14 @@ def register_cxn_tools(
         args + location). The executor re-derives agent/location itself, so
         the MatchedCxn is the authoritative record of what was bound.
         """
+        active = list(activation_store.active(agent_id))
         matched = MatchedCxn(cxn=cxn, bound_roles=bound_roles)
         try:
             update = await executor.execute(
                 matched["cxn"],
                 caller_id=agent_id,
                 bindings=matched["bound_roles"],
+                active_construct_ids=active,
             )
         except ConstructionError as exc:
             # No state change escapes a ConstructionError (Phase 1/2 are
@@ -215,7 +218,8 @@ def register_mm_act(
         """
         actor_id = await _check_tool_access("mm_act")
         try:
-            outcome = await router.handle(text, actor_id)
+            outcome = await router.handle(text, actor_id,
+                                          active_construct_ids=list(activation_store.active(actor_id)))
         except ConstructionError as exc:
             # Guard or transactional failure — store is untouched (all-or-nothing).
             return {"status": "rejected", "cause": str(exc)}

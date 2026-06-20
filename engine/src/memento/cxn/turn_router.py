@@ -68,8 +68,23 @@ class TurnRouter:
         self._executor = executor
         self._bonfire_id = bonfire_id
 
-    async def handle(self, utterance: str, actor_id: str) -> TurnOutcome:
+    async def handle(
+        self,
+        utterance: str,
+        actor_id: str,
+        *,
+        active_construct_ids: list[str] | None = None,
+    ) -> TurnOutcome:
         """Comprehend utterance and route to execute or clarify.
+
+        Args:
+            utterance:            Free-text player input.
+            actor_id:             UUID of the acting agent.
+            active_construct_ids: Construction card IDs active for this turn
+                                  (read from the activation store by the caller).
+                                  Forwarded to ``executor.execute`` so modifier
+                                  composition fires correctly.  ``None`` means no
+                                  active cards — modifiers are not applied.
 
         Returns:
             TurnOutcome with status=="executed" (update filled, message/reason None)
@@ -150,6 +165,7 @@ class TurnRouter:
             matched["cxn"],
             caller_id=actor_id,
             bindings=matched["bound_roles"],
+            active_construct_ids=active_construct_ids,
         )
 
         return TurnOutcome(
