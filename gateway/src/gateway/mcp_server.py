@@ -38,6 +38,28 @@ _CXN_GATED_TOOLS = {t for tools in _UNLOCK_INDEX.values() for t in tools}  # {mm
 
 _current_identity: ContextVar[str | None] = ContextVar("entity_id", default=None)
 
+
+# ── Shared tool-callable registry ───────────────────────────────────────────
+#
+# Maps tool name -> the underlying async handler callable that the MCP
+# transport invokes. Populated by ``build_mcp_app`` after all ``_register_*``
+# helpers run, by iterating the FastMCP tool manager. The REST facade
+# (``gateway.routes.tools``) dispatches through this registry so HTTP and MCP
+# call the SAME callable — no handler logic is duplicated across transports.
+# The ``_check_tool_access`` gate lives inside each handler body, so it runs on
+# either transport once ``_current_identity`` is set.
+
+_TOOL_CALLABLES: dict[str, "object"] = {}
+
+
+def get_tool_callable(name: str):
+    """Return the registered async handler callable for ``name``, or ``None``.
+
+    ``None`` for an unknown tool name lets the REST facade map the miss to a
+    404 without reaching into FastMCP internals at the route layer.
+    """
+    return _TOOL_CALLABLES.get(name)
+
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -1157,7 +1179,19 @@ def build_mcp_app(
         comprehension,
     )
 
-    logger.info("mcp_server: built FastMCP('memento-engine') with %d tools", len(mcp._tool_manager._tools))
+    # Populate the shared tool-callable registry so the REST facade
+    # (gateway.routes.tools) can dispatch to the SAME handler callables the
+    # MCP transport uses. ``list_tools()`` is the public tool-manager API;
+    # each returned ``Tool`` exposes ``.name`` and ``.fn`` (the registered
+    # async handler).
+    _TOOL_CALLABLES.clear()
+    for _tool in mcp._tool_manager.list_tools():
+        _TOOL_CALLABLES[_tool.name] = _tool.fn
+
+    logger.info(
+        "mcp_server: built FastMCP('memento-engine') with %d tools",
+        len(_TOOL_CALLABLES),
+    )
 
     raw_app = mcp.streamable_http_app()
     wrapped = _BearerAuthMiddleware(raw_app)
