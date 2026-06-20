@@ -5,6 +5,7 @@ cxn name to its CxnDef. No logic lives here — only data.
 """
 from __future__ import annotations
 
+from memento.cxn.card import normalize_card
 from memento.cxn.types import CxnDef, SelectionRestriction, StatePrimitive
 
 # ---------------------------------------------------------------------------
@@ -46,6 +47,10 @@ MOVE_CXN: CxnDef = CxnDef(
         ),
     ],
     episode_template="{agent_name} moved to {location_name}.",
+    construct_id="mm.move.v1",
+    card_type="action",
+    cost=[],
+    unlocks=["mm_move"],
 )
 
 # ---------------------------------------------------------------------------
@@ -118,6 +123,10 @@ ATTACK_CXN: CxnDef = CxnDef(
         "{agent_name} attacked {patient_name} with {instrument_name}"
         " for {damage} damage{death_suffix}."
     ),
+    construct_id="mm.attack.v1",
+    card_type="action",
+    cost=[],
+    unlocks=["mm_attack"],
 )
 
 # ---------------------------------------------------------------------------
@@ -177,6 +186,77 @@ TAKE_CXN: CxnDef = CxnDef(
         ),
     ],
     episode_template="{agent_name} picked up {patient_name} from {location_name}.",
+    construct_id="mm.take.v1",
+    card_type="action",
+    cost=[],
+    unlocks=["mm_take"],
+)
+
+# ---------------------------------------------------------------------------
+# CXN.LIGHTNING_BOLT
+# ---------------------------------------------------------------------------
+
+LIGHTNING_BOLT_CXN: CxnDef = CxnDef(
+    name="LIGHTNING_BOLT",
+    predicate="bolt",
+    mcp_tool_name="mm_bolt",
+    description="Blast a target with lightning for 3 damage (consumes a spark reagent).",
+    semantic_roles=["agent", "patient"],
+    restrictions=[],
+    guards=[],
+    chain_mirror=False,
+    effect_template=[
+        StatePrimitive(
+            substrate="transactional",
+            op="deal_damage",
+            args={"target": "$patient", "amount": 3},
+            if_condition=None,
+        ),
+    ],
+    episode_template="{agent} blasts {patient} with lightning for 3 damage.",
+    construct_id="mm.lightning_bolt.v1",
+    card_type="instant",
+    cost=[{"kind": "consume_item", "args": {"item_kind": "spark_reagent"}}],
+    unlocks=["mm_bolt"],
+)
+
+# ---------------------------------------------------------------------------
+# Modifier cards — STRONG (trait) and BLOODIED (status)
+# ---------------------------------------------------------------------------
+
+STRONG_CXN: CxnDef = CxnDef(
+    name="STRONG",
+    predicate="",
+    mcp_tool_name="",
+    description="",
+    semantic_roles=[],
+    restrictions=[],
+    guards=[],
+    chain_mirror=False,
+    effect_template=[],
+    episode_template="",
+    construct_id="mm.trait.strong.v1",
+    card_type="permanent",
+    trigger="identity",
+    modifiers=[{"modifies": "damage", "op": "add", "value": 2, "applies_to": ["attack"]}],
+)
+
+BLOODIED_CXN: CxnDef = CxnDef(
+    name="BLOODIED",
+    predicate="",
+    mcp_tool_name="",
+    description="",
+    semantic_roles=[],
+    restrictions=[],
+    guards=[],
+    chain_mirror=False,
+    effect_template=[],
+    episode_template="",
+    construct_id="mm.status.bloodied.v1",
+    card_type="permanent",
+    trigger="state",
+    state_condition={"field": "hp", "cmp": "lte", "value": 3},
+    modifiers=[{"modifies": "damage", "op": "add", "value": 2, "applies_to": ["attack"]}],
 )
 
 # ---------------------------------------------------------------------------
@@ -184,9 +264,12 @@ TAKE_CXN: CxnDef = CxnDef(
 # ---------------------------------------------------------------------------
 
 CONSTRUCTION_REGISTRY: dict[str, CxnDef] = {
-    MOVE_CXN["name"]: MOVE_CXN,
-    ATTACK_CXN["name"]: ATTACK_CXN,
-    TAKE_CXN["name"]: TAKE_CXN,
+    MOVE_CXN["name"]: normalize_card(MOVE_CXN),
+    ATTACK_CXN["name"]: normalize_card(ATTACK_CXN),
+    TAKE_CXN["name"]: normalize_card(TAKE_CXN),
+    LIGHTNING_BOLT_CXN["name"]: normalize_card(LIGHTNING_BOLT_CXN),
+    STRONG_CXN["name"]: normalize_card(STRONG_CXN),
+    BLOODIED_CXN["name"]: normalize_card(BLOODIED_CXN),
 }
 
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 
 class StatePrimitive(TypedDict):
@@ -14,6 +14,7 @@ class StatePrimitive(TypedDict):
         "ingest_episode",
         "chain_kill",
         "chain_transfer",
+        "deal_damage",
     ]
     args: dict[
         str, Any
@@ -24,6 +25,31 @@ class StatePrimitive(TypedDict):
 
 
 RoleTag = Literal["agent", "patient", "instrument", "location"]
+
+# ---------------------------------------------------------------------------
+# Card-layer types (Task 1: card schema)
+# ---------------------------------------------------------------------------
+
+CardType = Literal["action", "instant", "permanent"]
+Trigger = Literal["lexical", "identity", "state"]
+
+
+class StateCondition(TypedDict):
+    field: str
+    cmp: Literal["lt", "lte", "gt", "gte", "eq", "has_label"]
+    value: Any
+
+
+class CostOp(TypedDict):
+    kind: Literal["pay_hp", "consume_item", "pay_resource"]
+    args: dict[str, Any]
+
+
+class Modifier(TypedDict):
+    modifies: str
+    op: Literal["set", "add", "mul"]
+    value: float
+    applies_to: list[str]
 
 
 class SemanticFrame(TypedDict):
@@ -50,6 +76,14 @@ class CxnDef(TypedDict):
     chain_mirror: bool  # whether the cxn fires chain primitives
     effect_template: list[StatePrimitive]
     episode_template: str  # f-string over role labels + computed values
+    # Card-layer fields (NotRequired — filled by normalize_card)
+    construct_id: NotRequired[str]  # e.g. "mm.move.v1"
+    card_type: NotRequired[CardType]  # "action" | "instant" | "permanent"
+    trigger: NotRequired[Trigger]  # "lexical" | "identity" | "state"
+    state_condition: NotRequired[StateCondition]  # only for trigger="state"
+    cost: NotRequired[list[CostOp]]  # cost ops required before effect fires
+    unlocks: NotRequired[list[str]]  # tool names this card unlocks
+    modifiers: NotRequired[list[Modifier]]  # passive modifiers
 
 
 class MatchedCxn(TypedDict):

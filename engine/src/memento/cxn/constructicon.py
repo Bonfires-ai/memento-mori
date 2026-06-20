@@ -24,8 +24,11 @@ class ConstructiconRegistry:
         bound_roles is populated from frame['roles'] (role label → UUID).
         Returns None if no construction matches.
         """
+        predicate = frame["predicate"]
+        if not predicate:
+            return None
         for cxn in CONSTRUCTION_REGISTRY.values():
-            if cxn["predicate"] == frame["predicate"]:
+            if cxn["predicate"] == predicate:
                 return MatchedCxn(
                     cxn=cxn,
                     bound_roles=dict(frame["roles"]),
