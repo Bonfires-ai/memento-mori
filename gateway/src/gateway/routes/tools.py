@@ -32,14 +32,19 @@ router = APIRouter()
 async def _dispatch_tool(tool_name: str, args: dict) -> dict:
     """Invoke the registered MCP tool implementation by name (shared core).
 
-    Raises ``KeyError(tool_name)`` if no tool is registered under that name so
-    the route can map it to a 404.
+    Raises ``HTTPException(404)`` if no tool is registered under that name.
+    A ``KeyError`` propagating out of a real tool handler body is therefore NOT
+    caught here — it surfaces as a 500, which is correct (server bug, not
+    "unknown tool").
     """
     from gateway.mcp_server import get_tool_callable
 
     fn = get_tool_callable(tool_name)
     if fn is None:
-        raise KeyError(tool_name)
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "unknown_tool", "tool": tool_name},
+        )
     return await fn(**args)
 
 
@@ -55,11 +60,6 @@ async def call_tool(
     token = _current_identity.set(claims["sub"])
     try:
         return await _dispatch_tool(tool_name, args)
-    except KeyError:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "unknown_tool", "tool": tool_name},
-        )
     except RuntimeError as exc:
         msg = str(exc)
         marker = msg.split(":", 1)[0]

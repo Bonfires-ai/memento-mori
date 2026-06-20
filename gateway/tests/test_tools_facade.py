@@ -60,3 +60,29 @@ async def test_rest_facade_unknown_tool_404():
             headers={"Authorization": f"Bearer {tok}"},
         )
     assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_rest_facade_real_dispatch():
+    """Exercises the registry → callable → REST route path end-to-end (no lifespan)."""
+    from gateway.app import app
+    from gateway.mcp_server import _TOOL_CALLABLES
+
+    async def _fake_read_tool() -> dict:
+        return {"state": "ok"}
+
+    _TOOL_CALLABLES["_test_fake"] = _fake_read_tool
+    try:
+        tok = sign_jwt("agent-7", type="npc", ttl_seconds=3600)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://t"
+        ) as c:
+            r = await c.post(
+                "/v1/tools/_test_fake",
+                json={},
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+        assert r.status_code == 200
+        assert r.json() == {"state": "ok"}
+    finally:
+        _TOOL_CALLABLES.pop("_test_fake", None)

@@ -1188,6 +1188,12 @@ def build_mcp_app(
     for _tool in mcp._tool_manager.list_tools():
         _TOOL_CALLABLES[_tool.name] = _tool.fn
 
+    if not _TOOL_CALLABLES:
+        logger.warning(
+            "_TOOL_CALLABLES is empty after build_mcp_app — REST tool facade will 404"
+            " for all tools (FastMCP tool-manager introspection may have broken)"
+        )
+
     logger.info(
         "mcp_server: built FastMCP('memento-engine') with %d tools",
         len(_TOOL_CALLABLES),
