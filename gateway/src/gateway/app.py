@@ -140,7 +140,7 @@ async def get_room_id(location_name: str):
 
 
 # Include routes
-from gateway.routes import action, session, state, entity, chain, inventory, codex, chronicle, admin, player_signup
+from gateway.routes import action, session, state, entity, chain, inventory, codex, chronicle, admin, player_signup, activation
 app.include_router(action.router, prefix="/api")
 app.include_router(session.router, prefix="/api")
 app.include_router(state.router, prefix="/api")
@@ -151,6 +151,7 @@ app.include_router(codex.router, prefix="/api")
 app.include_router(chronicle.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
 app.include_router(player_signup.router, prefix="/api")
+app.include_router(activation.router)  # /v1/... — no /api prefix; route carries its own path
 
 # WebSocket endpoint
 from fastapi import WebSocket, WebSocketDisconnect
