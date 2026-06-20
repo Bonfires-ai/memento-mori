@@ -172,13 +172,20 @@ class EffectExecutor:
     # ------------------------------------------------------------------
 
     async def execute(
-        self, cxn: CxnDef, caller_id: str, bindings: dict[str, str]
+        self,
+        cxn: CxnDef,
+        caller_id: str,
+        bindings: dict[str, str],
+        *,
+        active_construct_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run the 3 phases for ``cxn`` with ``caller_id`` as the agent.
 
         ``bindings`` is the role→UUID map the MCP handler built from tool args
         (e.g. {"patient": ..., "instrument": ...}); ``agent`` and ``location``
         are derived here (agent = caller JWT sub; location = agent's room).
+        ``active_construct_ids`` is the per-turn set of construct IDs whose
+        identity-trait modifiers are active for this caller.
         Returns ``StateUpdate.model_dump(exclude_none=True)``.
         """
         roles: dict[str, str] = dict(bindings)
@@ -188,7 +195,7 @@ class EffectExecutor:
         docs = await self._phase1_resolve_and_validate(cxn, roles)
 
         # --- Phase 1.5: build context + compute transients (pure) ---
-        ctx = self._phase1_5_transients(cxn, roles, docs)
+        ctx = self._phase1_5_transients(cxn, roles, docs, active_construct_ids=active_construct_ids)
 
         # --- Phase 2: transactional primitives (all-or-nothing) ---
         deltas = await self._phase2_transactional(cxn, roles, ctx)
@@ -295,7 +302,12 @@ class EffectExecutor:
         cxn: CxnDef,
         roles: dict[str, str],
         docs: dict[str, dict[str, Any]],
+        *,
+        active_construct_ids: list[str] | None = None,
     ) -> ExecutionContext:
+        from memento.cxn.card import resolve_modifiers
+        from memento.cxn.definitions import CONSTRUCTION_REGISTRY
+
         entities: dict[str, dict] = {
             uuid: docs[uuid] for uuid in roles.values() if uuid in docs
         }
@@ -311,6 +323,11 @@ class EffectExecutor:
             current_hp = int(patient.get("attrs", {}).get("hp", 0) or 0)
 
             dmg = arithmetic.damage(weapon_dmg, strength, armor)
+            # Fold identity-trait + state-status modifiers into dmg.
+            deltas = resolve_modifiers(
+                cxn["predicate"], docs[roles["agent"]], active_construct_ids or [], CONSTRUCTION_REGISTRY
+            )
+            dmg = max(0, dmg + int(deltas.get("damage", 0)))
             computed_hp = arithmetic.clamp_hp(current_hp, dmg)
             transients["damage"] = dmg
             transients["computed_hp"] = computed_hp
